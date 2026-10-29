@@ -30,10 +30,9 @@ style: |
   .pipeline { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 0.65em; }
   .pipeline .node { text-align: center; width: 85%; padding: 5px 12px; background: #e8eef5; border-radius: 6px; }
   .pipeline .arrow { text-align: center; line-height: 1; color: #20639b; }
-  .chart-grid { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 0.8em; }
+  .chart-grid { display: table; width: 100%; table-layout: fixed; border-collapse: collapse; border-top: 2px solid #b5c4d4; border-bottom: 2px solid #b5c4d4; font-size: 0.8em; }
   .chart-grid th, .chart-grid td { text-align: center; padding: 14px; border: 1px solid #b5c4d4; }
-  .chart-grid th { background: #e8eef5; }
-  .chart-grid .unused { background: #f0f2f5; color: #8b96a3; }
+  .chart-grid thead th { border-bottom: 2px solid #b5c4d4; }
   .chart-grid .full-span { background: #d7eee7; color: #173f5f; font-weight: 700; }
   .overview { display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 0.70em; }
   .overview .node { box-sizing: border-box; width: 100%; padding: 8px 18px; border-radius: 7px; background: #e8eef5; }
@@ -57,6 +56,10 @@ style: |
   .projection-card pre { font-size: 0.95em; background: white; padding: 14px; }
   .projection-card p { margin: 12px 0 0; }
   .projection-note { font-size: 0.72em; margin-top: 18px; }
+  .formula-card { background: #e8eef5; border: 1px solid #b5c4d4; border-radius: 8px; padding: 14px 18px; }
+  .formula-card h3 { margin: 0 0 8px; }
+  .formula-card .katex-display { margin: 0.45em 0; }
+  .queue-expansions { display: flex; flex-direction: column; gap: 14px; }
   .step { color: #c43d52; font-weight: 700; }
 ---
 
@@ -89,7 +92,7 @@ Our question is instead:
 Missing context may lie outside the fragment’s boundaries.
 
 ```c
-if (rx_ring->vsi->type == ICE_VSI_PF &&
+(rx_ring->vsi->type == ICE_VSI_PF &&
 ```
 
 ---
@@ -243,6 +246,12 @@ The first and second examples differ only in whether the original production
 has neighbours still to be covered. The transformed relation is unary in both
 cases.
 
+<div class="projection-note">
+Nullable preprocessing also derives unary H-cover relations:
+<code>X -> A · Y</code> or <code>X -> Y · A</code>, with <code>A =>* ε</code>, contributes <code>X -> Y</code>.
+Runtime unary closure only looks up relations of this final form.
+</div>
+
 ---
 
 # Left expansion
@@ -289,8 +298,6 @@ In the chart:
 item in T[i,j]   +   X in T[j,j']   ⇒   result in T[i,j']
 ```
 
-<i>Nullable siblings create epsilon-projection relations that move without consuming input.</i>
-
 ---
 
 # Partial and complete H-items
@@ -322,121 +329,11 @@ Complete(S) -> Complete(A)</pre>
 ---
 
 <!-- _class: lead -->
-<!-- 
-# 4. Chart-filling algorithm
 
-## Pseudocode
+# 4. Each step (and why it exists)
 
 ---
-
-# Chart-filling pseudocode
-
-```text
-fill_chart(grammar, input):
-    cover  ←  compile_h_cover(grammar)
-    T      ←  empty (n+1) × (n+1) chart
-    agenda ←  empty queue
-
-    seed_epsilons(T, agenda)
-    seed_terminals(T, agenda)
-    seed_left_and_right_boundaries(T, cover, agenda)
-    process_agenda(T, cover, agenda)
-
-    for k = 1 ... n, while T[0,n] is empty:
-        perform one L-Reduce frontier step on T[0,k-1]
-        process_agenda(T, cover, agenda)
-
-    if T[0,n] is still empty:
-        for k = n-1 ... 0:
-            perform one R-Reduce frontier step on T[k+1,n]
-            process_agenda(T, cover, agenda)
-
-        perform final frontier passes on T[0,n]
-        process_agenda(T, cover, agenda)
-    return T
-```
-
----
-
-# Agenda processing pseudocode
-
-```text
-process_agenda(T, cover, agenda):
-    while agenda is not empty:
-        (item, i, j) ←  pop(agenda)
-
-        project(item, T[i,j])              // where permitted
-        epsilon_project(item, T[i,j])
-
-        expand_left(item, spans ending at i)
-        expand_right(item, spans starting at j)
-
-        reverse_right(item, compatible earlier left items)
-        reverse_left(item, compatible later right items)
-
-        enqueue every newly discovered item
-```
-
-Only newly inserted items enter the agenda. Subsumption blocking prevents
-repeating equivalent expansion routes; the finite chart and finite H-item set
-make the agenda process terminate.
-
----
-
-# L-Reduce pseudocode
-
-```text
-l_reduce(T, cover, agenda, k):
-    cell ← T[0,k-1]
-
-    frontier_bfs(cell, find_left_expansions):
-        // Assume the required left sibling is outside the fragment.
-        // The known item is the right child.
-        infer each resulting item in cell
-
-    frontier_bfs(cell, find_right_expansions_by_right):
-        // Also close the frontier using right-child matches already
-        // present in earlier cells.
-        combine compatible left items with the known right item
-
-    enqueue every newly inferred item in agenda
-```
-
-`frontier_bfs` repeatedly processes newly discovered items in the same
-frontier cell. It stops when that cell gains no new H-items; the ordinary
-agenda then propagates those items rightward through the fragment.
-
----
-
-# R-Reduce pseudocode
-
-```text
-r_reduce(T, cover, agenda, k, n):
-    cell ← T[k+1,n]
-
-    frontier_bfs(cell, find_right_expansions):
-        // Assume the required right sibling is outside the fragment.
-        // The known item is the left child.
-        infer each resulting item in cell
-
-    frontier_bfs(cell, find_left_expansions_by_left):
-        // Also close the frontier using left-child matches already
-        // present in later cells.
-        combine the known left item with compatible right items
-
-    enqueue every newly inferred item in agenda
-```
-
-After each reduce step, `process_agenda` runs again. This is what allows
-items inferred at the left or right boundary to expand back toward `T[0,n]`.
-
---- -->
-
 <!-- _class: lead -->
-
-# 4. Each step—and why it exists
-
----
 
 # Part 1 : Initialisation
 
@@ -578,73 +475,153 @@ right_boundary(T, cover, input):
 </div>
 
 ---
+<!-- _class: lead -->
 
 # Part 2 : The Queue
 
 ---
 
-# Step 4: project and epsilon-project
+# Step 4: Unary closure
 
-When a new H-item enters `T[i,j]`:
+<div class="columns">
+<div>
 
-```text
-project          apply a unary H-cover production whose RHS
-                 is this completed nonterminal head
+$$
+\begin{array}{rcll}
+H_u & = & H_p \cup H_n & \\[0.7em]
+H_p & : & X \to Y & \text{designated head} \\[0.7em]
+H_n & : &
+\begin{cases}
+X \to A \cdot Y \\
+X \to Y \cdot A
+\end{cases}
+& A \Rightarrow^* \varepsilon
+\end{array}
+$$
 
-epsilon-project  cross a nullable sibling without consuming input
-```
+</div>
+<div>
 
-Terminal-head projection happened during terminal seeding.
+$$
+\frac{
+  X \to Y \in H_u
+  \qquad
+  Y \in T[i,j]
+}{
+  X \in T[i,j]
+}
+$$
+
+</div>
+</div>
 
 <div class="why">
 
-**Why?** Completion of one constituent may be evidence for a larger production at the same input span.
+**Why?** They all derive the same span `[i,j]` since unit productions consume no symbols.
 
 </div>
 
 ---
 
-# Step 5: expand left and right
+# Step 5a: left expansion
 
-```text
-left:
-    item in T[i,j]
-    search T[i',i] for the required left sibling
-    add result to T[i',j]
+<div class="formula-card">
 
-right:
-    item in T[i,j]
-    search T[j,j'] for the required right sibling
-    add result to T[i,j']
-```
-
+$$
+\frac{
+  X \to A \cdot Y \in H_L
+  \qquad A \in T[i',i]
+  \qquad Y \in T[i,j]
+}{
+  X \in T[i',j]
+}
+$$
+</div>
+<br>
+`A` is the required left sibling: either a matching terminal or an H-item in `T[i',i]`.
+<br><br>
 <div class="why">
 
-**Why?** Expansion grows a head-anchored item until the production is complete.
+**Why?** Grow the head-anchored item leftward from span `[i,j]` to `[i',j]`.
 
 </div>
 
 ---
 
-# Step 6: reverse expansion
+# Step 5b: right expansion
 
-Agenda order is arbitrary:
+<div class="formula-card">
 
-```text
-1. head item arrives and searches for sibling -> absent
-2. sibling arrives later
-```
-
-The reverse rules let the newly arrived sibling search for an existing head item.
-
-```text
-reverse-right: new right sibling searches leftward
-reverse-left:  new left sibling searches rightward
-```
-
+$$
+\frac{
+  X \to Y \cdot A \in H_R
+  \qquad Y \in T[i,j]
+  \qquad A \in T[j,j']
+}{
+  X \in T[i,j']
+}
+$$
+</div>
+<br>
+`A` is the required right sibling: either a matching terminal or an H-item in `T[j,j']`.
+<br><br>
 <div class="why">
 
-**Why?** Without reverse expansion, the result would depend on queue insertion order.
+**Why?** Grow the head-anchored item rightward from span `[i,j]` to `[i,j']`.
+
+</div>
+
+---
+
+# Step 6a: reverse-left expansion
+
+The left sibling arrives after the head-containing item has already been processed. The sibling now triggers the same combination.
+
+<div class="formula-card">
+
+$$
+\frac{
+  X \to A \cdot Y \in H_L
+  \qquad
+  \underbrace{A \in T[i',i]}_{\text{newly dequeued}}
+  \qquad
+  \underbrace{Y \in T[i,j]}_{\text{already present}}
+}{
+  X \in T[i',j]
+}
+$$
+</div>
+<br>
+<div class="why">
+
+**Why?** Recover the combination missed when `Y` was processed before its left sibling existed.
+
+</div>
+
+---
+
+# Step 6b: reverse-right expansion
+
+The right sibling arrives after the head-containing item has already been processed. The sibling now triggers the same combination.
+
+<div class="formula-card">
+
+$$
+\frac{
+  X \to Y \cdot A \in H_R
+  \qquad
+  \underbrace{Y \in T[i,j]}_{\text{already present}}
+  \qquad
+  \underbrace{A \in T[j,j']}_{\text{newly dequeued}}
+}{
+  X \in T[i,j']
+}
+$$
+</div>
+<br>
+<div class="why">
+
+**Why?** Forward and reverse expansion together make the result independent of queue insertion order.
 
 </div>
 
@@ -652,18 +629,46 @@ reverse-left:  new left sibling searches rightward
 
 # Step 7: subsumption blocking
 
-A production may be completed by several left/right expansion orders:
+<div class="columns">
+<div style="text-align: center;">
+<img src="paper/images/subsumption_block.svg" alt="Two expansion orders reach the same completed H-item; the redundant crossing route is blocked" style="height: 370px; width: auto;">
+</div>
+<div>
+
+Starting from the head `+`, both expansion orders reach `E + E`:
 
 ```text
-left -> right
-right -> left
+right, then left
+left, then right
 ```
 
-The chart records when a partial item has already expanded in one direction and blocks the redundant crossing route.
+- **Green:** one route establishes the result.
+- **Red:** the crossing route is redundant and is blocked.
 
 <div class="why">
+<strong>Why?</strong> Preserve genuine grammar ambiguity while suppressing duplicate derivations of the same analysis.
+</div>
 
-**Why?** Preserve genuine grammar ambiguity while suppressing duplicate derivations of the same analysis.
+</div>
+</div>
+
+---
+
+# Step 7: the blocking condition
+
+The two paths differ only in expansion order:
+
+<div class="formula-card">
+
+$$
+Y \xrightarrow{\;R\;} Y_R \xrightarrow{\;L\;} X
+\qquad
+Y \xrightarrow{\;L\;} Y_L \xrightarrow{\;R\;} X
+$$
+
+$$
+L(R(Y)) = R(L(Y)) = X
+$$
 
 </div>
 
@@ -679,11 +684,11 @@ L-Reduce: climb items in T[0,k] by assuming missing left siblings
 R-Reduce: climb items in T[k,n] by assuming missing right siblings
 ```
 
-Every inferred item is returned to fixed-point closure, where it can combine with observed material.
+Extend larger boundary spans with missing context.
 
 <div class="why">
 
-**Why?** Missing context may surround a multi-token constituent discovered after initial seeding.
+**Why?** Boundary seeding handles only the edge tokens.
 
 </div>
 
@@ -726,34 +731,149 @@ E                         E
 └── <E>                       └── <E>
 ```
 
-- Expansion backpointers split the input span
-- Boundary and reduce backpointers create virtual nodes
-- Memoisation and cycle detection bound recursive reconstruction
+---
 
-<div class="why">
+# Complete trace (1/2)
 
-**Why?** The chart records the derived items; backpointers recover the structures that witness them.
+**Input:** $+\; id\; *$
 
-</div>
+1. **Seed the heads:**
+   1. $+ \to P(+,1,2)$ in $T[0,1]$
+   2. $id \to Complete(E)$ in $T[1,2]$
+   3. $* \to P(*,1,2)$ in $T[2,3]$.
+2. **Fill the missing boundaries:**
+   1. $P(+,0,2)$ in $T[0,1]$
+   1. $P(*,1,3)$ in $T[2,3]$.
+3. **Combine with the centre:**
+   1. $Complete(E)$ in both $T[0,2]$ and $T[1,3]$.
 
 ---
 
-# Complete trace
+# Complete trace (2/2)
+
+**Input:** $+\; id\; *$
+
+4. **Complete the full span:**
+   1. $Complete(E)$ in $T[0,3]$ with two derivations.
+5. **Follow the backpointers** to obtain the two trees shown earlier.
+
+Both trees preserve every observed token.
+
+---
+
+<!-- _class: lead -->
+
+# Appendix
+
+## Pseudocode
+
+---
+
+# Chart-filling pseudocode
 
 ```text
-Input: + id *
+fill_chart(grammar, input):
+    cover  ←  compile_h_cover(grammar)
+    T      ←  empty (n+1) × (n+1) chart
+    agenda ←  empty queue
 
-1. seed +  -> P(+,1,2) in T[0,1]
-   seed id -> Complete(E) in T[1,2]
-   seed *  -> P(*,1,2) in T[2,3]
-2. fill missing left E  -> P(+,0,2) in T[0,1]
-   fill missing right E -> P(*,1,3) in T[2,3]
-3. combine + with id   -> Complete(E) in T[0,2]
-   combine id with *   -> Complete(E) in T[1,3]
-4. combine either span with the other operator
-   -> Complete(E) in T[0,3], with two derivations
-5. follow backpointers -> the two trees shown earlier
+    seed_epsilons(T, agenda)
+    seed_terminals(T, agenda)
+    seed_left_and_right_boundaries(T, cover, agenda)
+    process_agenda(T, cover, agenda)
+
+    for k = 1 ... n, while T[0,n] is empty:
+        perform one L-Reduce frontier step on T[0,k-1]
+        process_agenda(T, cover, agenda)
+
+    if T[0,n] is still empty:
+        for k = n-1 ... 0:
+            perform one R-Reduce frontier step on T[k+1,n]
+            process_agenda(T, cover, agenda)
+
+        perform final frontier passes on T[0,n]
+        process_agenda(T, cover, agenda)
+    return T
 ```
 
-This is a dependency trace, not a prescribed agenda order.
-Both trees preserve every observed token.
+---
+
+# Agenda processing pseudocode
+
+```text
+process_agenda(T, cover, agenda):
+    while agenda is not empty:
+        (item, i, j) ←  pop(agenda)
+
+        project(item, T[i,j])              // where permitted
+        epsilon_project(item, T[i,j])
+
+        expand_left(item, spans ending at i)
+        expand_right(item, spans starting at j)
+
+        reverse_right(item, compatible earlier left items)
+        reverse_left(item, compatible later right items)
+
+        enqueue every newly discovered item
+```
+
+Only newly inserted items enter the agenda. Subsumption blocking prevents
+repeating equivalent expansion routes. The finite chart and finite H-item set
+make the agenda process terminate.
+
+---
+
+# L-Reduce pseudocode
+
+```text
+l_reduce(T, cover, agenda, k):
+    cell ← T[0,k-1]
+
+    frontier_bfs(cell, find_left_expansions):
+        // Assume the required left sibling is outside the fragment.
+        // The known item is the right child.
+        infer each resulting item in cell
+
+    frontier_bfs(cell, find_right_expansions_by_right):
+        // Also close the frontier using right-child matches already
+        // present in earlier cells.
+        combine compatible left items with the known right item
+
+    enqueue every newly inferred item in agenda
+```
+
+`frontier_bfs` repeatedly processes newly discovered items in the same
+frontier cell. It stops when that cell gains no new H-items. The ordinary
+agenda then propagates those items rightward through the fragment.
+
+---
+
+# R-Reduce pseudocode
+
+```text
+r_reduce(T, cover, agenda, k, n):
+    cell ← T[k+1,n]
+
+    frontier_bfs(cell, find_right_expansions):
+        // Assume the required right sibling is outside the fragment.
+        // The known item is the left child.
+        infer each resulting item in cell
+
+    frontier_bfs(cell, find_left_expansions_by_left):
+        // Also close the frontier using left-child matches already
+        // present in later cells.
+        combine the known left item with compatible right items
+
+    enqueue every newly inferred item in agenda
+```
+
+After each reduce step, `process_agenda` runs again. This is what allows
+items inferred at the left or right boundary to expand back towards `T[0,n]`.
+
+---
+
+# Thank You !
+
+## By CL
+
+<!-- _class: lead -->
